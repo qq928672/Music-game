@@ -78,7 +78,7 @@
             position: absolute;
             right: 15px; /* 距離右邊緣的距離，類似參考圖 */
             top: 50%;
-            width: 2px; /* 更細 */
+            width: 30px; /* 更細 */
             height: 20px; /* 稍高一點 */
             background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, 0.8), transparent);
             box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
@@ -191,21 +191,11 @@
             <input type="number" id="max-sequence-input-modal" value="5" min="2" max="8" placeholder="最大按鈕數" class="bg-gray-900 border border-pink-400 text-white px-4 py-2 rounded-lg text-lg w-full mb-6 focus:ring-2 focus:ring-pink-400 focus:border-transparent">
 
             <button id="start-btn" onclick="initializeGameFromModal()" class="bg-cyan-600 hover:bg-cyan-500 text-white text-xl font-bold px-8 py-3 rounded-full shadow-lg transform hover:scale-105 transition duration-300 w-full">
-                載入影片
+                開始遊戲
             </button>
         </div>
     </div>
     
-    <!-- Ad Skip Overlay (New Feature) -->
-    <div id="ad-skip-overlay" class="hidden fixed inset-0 bg-black/90 flex flex-col items-center justify-center z-40 transition-opacity duration-500 pointer-events-auto">
-        <i class="fas fa-video text-6xl text-pink-400 animate-pulse mb-6"></i>
-        <h2 class="text-3xl font-bold text-white mb-2">請確認廣告已結束</h2>
-        <p class="text-xl text-gray-300 mb-8">當主影片開始時，請點擊下方按鈕以同步遊戲節拍。</p>
-        <button onclick="startGame()" class="bg-green-600 hover:bg-green-500 text-white text-2xl font-bold px-10 py-4 rounded-full shadow-lg transform hover:scale-105 transition duration-300">
-            跳過廣告 / 開始遊戲
-        </button>
-    </div>
-
     <!-- Results Modal (Game End Screen) -->
     <div id="results-modal" class="hidden fixed inset-0 bg-black/95 flex items-center justify-center z-50">
         <div class="bg-gray-800 p-10 rounded-xl shadow-2xl w-[400px] max-w-lg flex flex-col items-center neon-box border-4 border-yellow-400">
@@ -237,7 +227,7 @@
     <div class="fixed inset-0 flex flex-col items-center justify-between py-6 pointer-events-none z-10">
         
         <!-- Video Time Display -->
-        <div id="video-time" class="absolute top-6 left-1/2 transform -translate-x-1/2 text-2xl font-bold text-white bg-black/50 px-4 py-1 rounded-full border border-gray-700 font-orbitron">等待載入</div>
+        <div id="video-time" class="absolute top-6 left-1/2 transform -translate-x-1/2 text-2xl font-bold text-white bg-black/50 px-4 py-1 rounded-full border border-gray-700 font-orbitron">等待開始</div>
         
         <!-- Top Bar: Score & Info -->
         <div class="flex justify-between w-full px-8 pointer-events-auto">
@@ -317,7 +307,7 @@
         
         const GAME_STATE = {
             IDLE: 'idle',    // 閒置/設定畫面
-            LOADING: 'loading', // 影片載入中 (等待廣告或使用者點擊)
+            LOADING: 'loading', // 影片載入中
             PLAYING: 'playing', // 遊戲進行中
             ENDED: 'ended'   // 遊戲結束
         };
@@ -342,7 +332,8 @@
         let totalAttempts = 0;
         let maxCombo = 0;
         
-        // Timing Windows (Distance from JUDGEMENT_POSITION)
+        // Timing Windows (Distance from 1.0, where 1.0 is the center of the beat)
+        // 判定中心點不在 1.0 (100%)，而是稍微在判定線的位置 (例如 95% 的位置)
         const JUDGEMENT_POSITION = 0.96; // 亮球到達判定線 (右邊 15px 處) 的理想百分比
 
         // PERFECT, GREAT, BAD 判定寬度 (以 JUDGEMENT_POSITION 為中心)
@@ -366,7 +357,6 @@
         const beatBallEl = document.getElementById('beat-ball');
         const muteBtnEl = document.getElementById('mute-btn');
         const videoTimeEl = document.getElementById('video-time');
-        const adSkipOverlayEl = document.getElementById('ad-skip-overlay'); // New element
         
         // --- SFX Setup (Tone.js) ---
         let hitSynth;
@@ -694,7 +684,7 @@
             }
             
             // 確保 UI 顯示為等待狀態
-            videoTimeEl.innerText = '等待載入';
+            videoTimeEl.innerText = '等待開始';
             arrowDisplayEl.innerHTML = '<span class="text-gray-400 text-xl animate-pulse">等待主影片開始...</span>';
             
             openSettingsModal();
@@ -703,7 +693,6 @@
         function openSettingsModal() {
             document.getElementById('settings-modal').style.display = 'flex';
             document.getElementById('settings-modal').style.opacity = '1';
-            adSkipOverlayEl.style.display = 'none'; // 隱藏跳過廣告層
             currentState = GAME_STATE.IDLE;
         }
 
@@ -771,7 +760,20 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
         }
 
-        // --- Game Flow Control Functions ---
+        // --- 3. Keyboard Inputs (Desktop Only) ---
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                checkInput('Space');
+                e.preventDefault(); 
+            } else if (ARROW_TYPES.includes(e.code)) {
+                checkInput(e.code);
+                e.preventDefault();
+            }
+        });
+        
+        // --- 4. YouTube API & Controls ---
+        var player;
 
         /**
          * 處理設定介面輸入，載入影片，並進入 LOADING 狀態。
@@ -807,17 +809,19 @@
             maxCombo = 0;
             updateUI();
             
+            // 進入 LOADING 狀態，等待影片開始播放
             currentState = GAME_STATE.LOADING;
             videoTimeEl.innerText = '載入中...';
             
             // 4. Load Video and play (will handle ads)
             if (player) {
+                player.pauseVideo();
+                player.mute();
                 // 使用 loadVideoById 載入新影片並從頭播放
                 player.loadVideoById(videoId, 0); 
-                player.mute(); // 預設靜音
-                player.playVideo(); // 嘗試播放，可能會先播放廣告
             } else {
-                 console.log("YouTube 播放器載入中，請稍候...");
+                 // 這是處理 player 尚未初始化，但 onYouTubeIframeAPIReady 會處理
+                 console.log("YouTube 播放器載入中...");
                  return;
             }
             
@@ -827,54 +831,6 @@
             setTimeout(() => modal.style.display = 'none', 500);
         };
         
-        /**
-         * 核心啟動函數，由使用者點擊「跳過廣告 / 開始遊戲」按鈕觸發。
-         */
-        window.startGame = () => {
-            if (currentState !== GAME_STATE.LOADING) return;
-
-            // 1. 取得最終影片時長
-            gameDurationSeconds = player.getDuration() || 120; // 後備值
-            
-            // 2. 同步遊戲時間
-            const now = Date.now();
-            startTime = now;
-            // 使用影片當前時間來校正節拍器，但我們假設使用者在節拍開始時點擊。
-            // 為了簡化，我們直接使用當前時間作為小節的起點。
-            lastBarStartTime = now; 
-            
-            // 3. 進入 PLAYING 狀態
-            currentState = GAME_STATE.PLAYING;
-            
-            // 4. 產生第一個隨機序列
-            generateSequence();
-
-            // 5. 取消靜音
-            player.unMute(); 
-            muteBtnEl.innerHTML = '<i class="fas fa-volume-up"></i>';
-            
-            // 6. 隱藏跳過廣告層
-            adSkipOverlayEl.style.display = 'none';
-
-            console.log("遊戲同步開始: 主影片開始播放。");
-        }
-
-
-        // --- 3. Keyboard Inputs (Desktop Only) ---
-
-        window.addEventListener('keydown', (e) => {
-            if (e.code === 'Space') {
-                checkInput('Space');
-                e.preventDefault(); 
-            } else if (ARROW_TYPES.includes(e.code)) {
-                checkInput(e.code);
-                e.preventDefault();
-            }
-        });
-        
-        // --- 4. YouTube API & Controls ---
-        var player;
-
         /**
          * 創建 YouTube 播放器實例。
          */
@@ -906,10 +862,12 @@
          */
         function onPlayerReady(event) {
             event.target.mute(); 
+            // 嘗試播放，以便載入時長資訊 (可能遇到廣告，但我們會在 stateChange 處理)
+            event.target.playVideo(); 
         }
         
         /**
-         * 監聽播放器狀態變化，在主影片開始播放時顯示跳過廣告按鈕。
+         * 監聽播放器狀態變化，確保在主影片開始時才開始遊戲。
          */
         function onPlayerStateChange(event) {
             // 影片播放結束
@@ -917,13 +875,28 @@
                 endGame();
             } 
             
-            // 影片開始播放
+            // 影片開始播放 (略過廣告後的主影片開始)
             else if (event.data === YT.PlayerState.PLAYING && currentState === GAME_STATE.LOADING) {
-                // 進入 PLAYING 狀態，表示影片/廣告正在播放
                 
-                // 播放器會自動開始播放廣告或影片。我們需要使用者確認。
-                adSkipOverlayEl.style.display = 'flex';
-                videoTimeEl.innerText = '廣告/等待中';
+                // 1. 取得最終影片時長
+                gameDurationSeconds = player.getDuration() || 120; // 後備值
+                
+                // 2. 同步遊戲時間
+                const now = Date.now();
+                startTime = now;
+                lastBarStartTime = now; 
+                
+                // 3. 進入 PLAYING 狀態
+                currentState = GAME_STATE.PLAYING;
+                
+                // 4. 產生第一個隨機序列
+                generateSequence();
+
+                // 5. 取消靜音 (因為在 Ready 時預設靜音了)
+                player.unMute(); 
+                muteBtnEl.innerHTML = '<i class="fas fa-volume-up"></i>';
+                
+                console.log("遊戲同步開始: 主影片開始播放。");
             }
         }
 
